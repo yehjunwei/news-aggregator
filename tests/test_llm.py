@@ -283,3 +283,60 @@ def test_gemini_provider_defaults_to_google_when_base_absent():
     from news_aggregator.enrich.llm import GOOGLE_API_BASE, GeminiProvider
 
     assert GeminiProvider("k", "m").api_base == GOOGLE_API_BASE
+
+
+class _AnthropicClient(FakeClient):
+    def __init__(self, stop_reason="end_turn"):
+        super().__init__()
+        self.stop_reason = stop_reason
+
+    async def post(self, url, **kwargs):
+        resp = await super().post(url, **kwargs)
+        resp.json = lambda: {
+            "stop_reason": self.stop_reason,
+            "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": '{"ok": 1}'}],
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+        }
+        return resp
+
+
+async def test_anthropic_payload_schema_and_usage():
+    from news_aggregator.enrich.classify import RESPONSE_SCHEMA
+    from news_aggregator.enrich.llm import AnthropicProvider
+
+    client = _AnthropicClient()
+    p = AnthropicProvider("SECRET", client=client)
+    assert await p.complete_json("sys", "user", schema=RESPONSE_SCHEMA) == {"ok": 1}
+    assert p.usage == {"prompt": 10, "completion": 5, "total": 15}
+    body = client.kwargs["json"]
+    assert client.kwargs["headers"]["x-api-key"] == "SECRET" and "temperature" not in body
+    schema = body["output_config"]["format"]["schema"]
+    item = schema["properties"]["results"]["items"]
+    assert schema["type"] == "object" and item["additionalProperties"] is False
+    assert item["properties"]["id"] == {"type": "integer"} and "propertyOrdering" not in item
+    assert RESPONSE_SCHEMA["type"] == "OBJECT"  # 不可改到 Gemini 用的原 schema
+
+
+@pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
+async def test_anthropic_incomplete_response_raises(stop):
+    from news_aggregator.enrich.llm import AnthropicProvider
+
+    with pytest.raises(ValueError, match=stop):
+        await AnthropicProvider("k", client=_AnthropicClient(stop)).complete_json("s", "u")
+
+
+def test_anthropic_out_of_credit_fails_over():
+    from news_aggregator.enrich.llm import _should_failover
+
+    assert _should_failover(_http_error(400, "Your credit balance is too low"))
+    assert _should_failover(_http_error(402))
+
+
+def test_build_provider_anthropic_primary():
+    from news_aggregator.enrich.llm import AnthropicProvider, OpenAIProvider, build_provider
+
+    s = _S("anthropic", "openai", openai_key="o")
+    s.anthropic_api_key, s.anthropic_model = "a", "claude-x"
+    p = build_provider(s)
+    assert isinstance(p.primary, AnthropicProvider) and p.primary.model == "claude-x"
+    assert isinstance(p.backup, OpenAIProvider)

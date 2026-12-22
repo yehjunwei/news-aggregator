@@ -1,4 +1,4 @@
-"""LLM provider 抽象。預設 Gemini，可切 OpenAI；無金鑰時用 NullProvider。"""
+"""LLM provider 抽象。可用 Gemini / OpenAI / Anthropic；無金鑰時用 NullProvider。"""
 
 from __future__ import annotations
 
@@ -218,6 +218,62 @@ class OpenAIProvider:
                 await client.aclose()
 
 
+def _to_json_schema(node):
+    """Gemini 風格 schema（大寫 type、propertyOrdering）-> Anthropic 接受的標準 JSON Schema。"""
+    if isinstance(node, list):
+        return [_to_json_schema(n) for n in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: _to_json_schema(v) for k, v in node.items() if k != "propertyOrdering"}
+    if isinstance(out.get("type"), str):
+        out["type"] = out["type"].lower()
+        if out["type"] == "object":
+            out["additionalProperties"] = False
+    return out
+
+
+class AnthropicProvider:
+    def __init__(self, api_key: str, model: str = "claude-haiku-5-5", client: httpx.AsyncClient | None = None):
+        self.api_key = api_key
+        self.model = model
+        self._client = client
+        self.usage = _empty_usage()
+
+    async def complete_json(self, system: str, user: str, schema: dict | None = None) -> dict:
+        # 不送 temperature（非預設值會 400）；思考預設開啟且計入 max_tokens，故上限放寬、effort 壓低
+        output_config: dict = {"effort": "low"}
+        if schema:
+            output_config["format"] = {"type": "json_schema", "schema": _to_json_schema(schema)}
+        payload = {
+            "model": self.model,
+            "max_tokens": 16000,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+            "output_config": output_config,
+        }
+        client = self._client or httpx.AsyncClient()
+        try:
+            # 共用 client 的 timeout 是抓新聞用的 20s，對整批摘要太短
+            resp = await client.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={"x-api-key": self.api_key, "anthropic-version": "2023-06-01"},
+                json=payload, timeout=120,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            u = data.get("usage") or {}
+            prompt, completion = u.get("input_tokens", 0) or 0, u.get("output_tokens", 0) or 0
+            self.usage["prompt"] += prompt
+            self.usage["completion"] += completion
+            self.usage["total"] += prompt + completion
+            if data.get("stop_reason") in ("refusal", "max_tokens"):
+                raise ValueError(f"Anthropic 回應不完整：{data['stop_reason']}")
+            return _extract_json("".join(b["text"] for b in data["content"] if b["type"] == "text"))
+        finally:
+            if self._client is None:
+                await client.aclose()
+
+
 _GEO_ERR = "User location is not supported"
 
 
@@ -228,10 +284,13 @@ def _should_failover(exc: Exception) -> bool:
     """
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
-        if code in (401, 403, 429) or code >= 500:
+        if code in (401, 402, 403, 429) or code >= 500:
             return True
         # Gemini geo-400：Google 誤判出口 IP 地區，屬於環境問題不是 prompt 問題
-        return code == 400 and _GEO_ERR in exc.response.text
+        # Anthropic 餘額不足也可能是 400
+        return code == 400 and any(
+            s in exc.response.text for s in (_GEO_ERR, "credit balance is too low")
+        )
     # 連線失敗 / 逾時
     return isinstance(exc, httpx.TransportError)
 
@@ -303,6 +362,8 @@ def _make_provider(kind: str, settings, client) -> LLMProvider | None:
     """建立指定 provider；沒金鑰回 None。"""
     if kind == "openai" and settings.openai_api_key:
         return OpenAIProvider(settings.openai_api_key, settings.openai_model, client)
+    if kind == "anthropic" and settings.anthropic_api_key:
+        return AnthropicProvider(settings.anthropic_api_key, settings.anthropic_model, client)
     if kind == "gemini" and settings.gemini_api_key:
         return GeminiProvider(settings.gemini_api_key, settings.gemini_model, client,
                               gemini_api_base(settings.litellm_base_url))

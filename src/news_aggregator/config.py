@@ -18,7 +18,7 @@ _CREDENTIAL_MAP = {
     "gemini_api_key": "litellm_gemini_api_key",
     "litellm_base_url": "litellm_base_url",
     "openai_api_key": "openai_api_key",
-    "telegram_bot_token": "telegram_bot_token",
+    "anthropic_api_key": "anthropic_api_key",
     "telegram_chat_id": "telegram_chat_id",
     "github_token": "github_token",
 }
@@ -33,7 +33,7 @@ class Settings(BaseSettings):
 
     # --- LLM ---
     # 留空時由全域 config/models.json 的 providers 區塊決定；.env 指定則優先
-    llm_provider: str = ""  # gemini | openai
+    llm_provider: str = ""  # gemini | openai | anthropic
     llm_fallback_provider: str = ""  # 主 provider 不可用時接手
     llm_enabled: bool = True
     gemini_api_key: str = ""
@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     litellm_base_url: str = ""
     openai_api_key: str = ""
     openai_model: str = ""
+    anthropic_api_key: str = ""
+    anthropic_model: str = ""
     llm_summary_sentences: int = 3
     llm_batch_size: int = 8
 
@@ -97,6 +99,9 @@ def _merge_credentials(settings: Settings) -> Settings:
     except (json.JSONDecodeError, OSError):
         return settings
     updates = {}
+    main_bot = (data.get("telegram_bot_tokens") or {}).get("main")
+    if not settings.telegram_bot_token and main_bot:
+        updates["telegram_bot_token"] = str(main_bot)
     for field_name, cred_key in _CREDENTIAL_MAP.items():
         if not getattr(settings, field_name) and data.get(cred_key):
             updates[field_name] = str(data[cred_key])
@@ -107,8 +112,12 @@ _settings: Settings | None = None
 
 
 # Settings 欄位 -> config/models.json 的 key
-# news digest 是高頻批次摘要，屬 quick 級工作，故兩邊都取 quick
-_MODEL_MAP = {"gemini_model": "gemini_quick", "openai_model": "openai_quick"}
+# news digest 是高頻批次摘要，屬 quick 級工作，故都取 quick
+_MODEL_MAP = {
+    "gemini_model": "gemini_quick",
+    "openai_model": "openai_quick",
+    "anthropic_model": "anthropic_quick",
+}
 
 # Settings 欄位 -> config/models.json 的 providers 區塊欄位
 _PROVIDER_MAP = {"llm_provider": "primary", "llm_fallback_provider": "fallback"}
@@ -131,7 +140,7 @@ def _merge_models(settings: Settings) -> Settings:
     except (json.JSONDecodeError, OSError) as exc:
         raise RuntimeError(
             f"讀不到全域 model 設定 {path}（{exc}）；請確認檔案存在，或在 .env 明確指定 "
-            "GEMINI_MODEL / OPENAI_MODEL / LLM_PROVIDER / LLM_FALLBACK_PROVIDER"
+            "GEMINI_MODEL / OPENAI_MODEL / ANTHROPIC_MODEL / LLM_PROVIDER / LLM_FALLBACK_PROVIDER"
         ) from None
     updates = {}
     for field_name in missing:
