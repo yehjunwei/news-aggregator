@@ -6,6 +6,7 @@
   python -m news_aggregator.cli fetch       # 只抓取 + 去重，不 enrich/推送
   python -m news_aggregator.cli init-db     # 僅建表
   python -m news_aggregator.cli feedback fb:<item_id>:up|down   # 記錄單筆 👍/👎 回饋
+  python -m news_aggregator.cli poll-feedback               # 聽按鈕點擊約 50 秒（crontab 每分鐘跑）
 """
 
 from __future__ import annotations
@@ -39,8 +40,6 @@ def _summary_line(result: dict) -> str:
         f"✅ 新聞精選完成：新增 {result['new_items']} 則、"
         f"摘要 {result['enriched']} 則、推送 {result['delivered']} 則"
     )
-    if result.get("feedback"):
-        line += f"、回饋 {result['feedback']} 筆"
     if result.get("tokens"):
         line += f"、{result['tokens']:,} tokens"
         if result.get("cost_usd") is not None:
@@ -54,7 +53,7 @@ def main() -> None:
         "command",
         nargs="?",
         default="run",
-        choices=["run", "dry-run", "fetch", "init-db", "feedback"],
+        choices=["run", "dry-run", "fetch", "init-db", "feedback", "poll-feedback"],
     )
     parser.add_argument(
         "data",
@@ -76,6 +75,27 @@ def main() -> None:
     if args.command == "init-db":
         init_db(make_engine(settings.resolved_database_url))
         print("DB 已初始化：", settings.resolved_database_url)
+        return
+
+    if args.command == "poll-feedback":
+        # crontab 每分鐘叫一次，聽約 50 秒，按下去一兩秒內就有反應
+        import httpx
+
+        from .db.session import make_session_factory
+        from .delivery.telegram import TelegramClient
+        from .feedback import listen_feedback
+
+        async def _listen() -> int:
+            async with httpx.AsyncClient(timeout=35) as client:
+                with make_session_factory(make_engine(settings.resolved_database_url))() as session:
+                    tg = TelegramClient(settings.telegram_bot_token, settings.telegram_chat_id, client=client)
+                    return await listen_feedback(session, tg)
+
+        try:
+            if n := asyncio.run(_listen()):
+                print(f"回饋 {n} 筆")
+        except RuntimeError as exc:
+            raise SystemExit(f"❌ {exc}")
         return
 
     if args.command == "feedback":

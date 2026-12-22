@@ -54,12 +54,11 @@ class TelegramClient:
             if self._client is None:
                 await client.aclose()
 
-    async def answer_callback(self, callback_query_id: str, text: str = "") -> None:
-        """回應按鈕點擊，讓 Telegram 顯示已收到的小提示。"""
-        url = f"https://api.telegram.org/bot{self.token}/answerCallbackQuery"
+    async def call(self, method: str, payload: dict) -> None:
+        """打一支 Bot API；非 2xx 會 raise。"""
         client = self._client or httpx.AsyncClient(timeout=30)
         try:
-            await client.post(url, json={"callback_query_id": callback_query_id, "text": text})
+            (await client.post(f"https://api.telegram.org/bot{self.token}/{method}", json=payload)).raise_for_status()
         finally:
             if self._client is None:
                 await client.aclose()

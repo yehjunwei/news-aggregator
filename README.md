@@ -35,7 +35,6 @@ poll 回饋 → seed sources → fetch → persist+dedup → enrich(LLM＋niche�
 
 | 階段 | 模組 | 做什麼 |
 |------|------|--------|
-| **poll 回饋** | `feedback.poll_feedback` | 跑批次前先拉 Telegram `getUpdates`，把上次的 👍/👎 按鈕寫進 `items.feedback`（offset 存 `data/tg_offset.txt`） |
 | **seed** | `pipeline.build_source_entries` + `seed_sources` | 合併「`config/sources.json`（依 profile 平台開關過濾）＋ `config/profile.json` 展開的個人化來源」upsert 進 DB `sources`（保留既有 etag/last_modified），並**自動停用不在當次定義內的孤兒來源** |
 | **fetch** | `sources/*` + `core/http` | 各來源**並發**抓取，帶 ETag/Last-Modified 條件式請求；retry + per-host rate limit |
 | **persist + dedup** | `pipeline.persist_results` + `core/dedup` | 三層去重：①`(source, external_id)` ②canonical URL / content hash ③標題相似度（rapidfuzz）。新項目寫 `items`；既有項目只追加一筆 `item_metrics`（熱度時序） |
@@ -260,9 +259,9 @@ final = w_interest × (relevance / 100) × (1 + velocity_boost) × recency_decay
 
 每則推送底下有 **👍 想看更多 / 👎 不感興趣** 兩顆按鈕（Telegram inline keyboard，私聊收 reaction 不可靠，故用 callback）。
 
-- 點按 → 下次批次開跑時 `feedback.poll_feedback` 以 `getUpdates` 收回，寫進 `items.feedback`（+1/−1）。`callback_data` 直接帶 item id，免對應表；offset 存 `data/tg_offset.txt` 避免重複處理。
-- **實務上 openclaw gateway 佔用同一個 bot token 的 long-poll**，callback 一定會被 gateway 收走。現在的主要路徑是 openclaw local plugin **`news-fb`**（原始碼 `~/.openclaw/scripts/news-fb-plugin/`，安裝在 `~/.openclaw/extensions/news-fb/`）：它註冊 `channel=telegram, namespace=fb` 的 interactive handler，直接用 `node:sqlite` 寫 `items.feedback`，並把該則按鈕改成「✅ 已記錄」。**全程不喚醒 agent**，所以按下去 1 秒內就有回應、連按多則都記得到、也不花 token。
-- 備援（依序）：plugin 沒載入時 gateway 會把 callback 當文字轉給 cio agent（可能帶前綴 `callback_data: fb:<id>:up`），SOUL.md 規定跑 `cli feedback "<原文>"`；gateway 整個停用時才輪到 `poll_feedback` 的 `getUpdates`。
+- 點按 → `cli poll-feedback`（系統 crontab 每分鐘跑、長輪詢約 50 秒）用 `getUpdates` 收到就寫進 `items.feedback`（+1/−1），把選中的按鈕打勾，一兩秒內有反應。先寫 DB 再更新 Telegram 介面，callback 過期也不會丟回饋。`callback_data` 直接帶 item id；offset 存 `data/tg_offset.txt`。整批（≥2 則）全讚會慶祝並加碼一則備取，去重旗標在 `data/last_surprise.txt`。
+- **同一個 bot token 只能有一個 `getUpdates`**：openclaw 的 `cio` Telegram 帳號必須維持 `enabled:false`，否則兩邊互搶會 409。2026-12-22 前由 openclaw plugin `news-fb` 處理，已停用。整段都連不上時 cron_run 會推 Telegram 通知。
+- 手動補記：`cli feedback "fb:<id>:up"`。
 - enrich 時，`feedback.feedback_examples` 撈最近讚/倒讚的標題，當 **few-shot 範例**塞進排序 prompt，讓 LLM 自己歸納偏好。**不訓練模型、不用 embedding、不用權重表**——回饋愈多，命中率愈高。
 - 設計取捨：來源/類別只負責召回，**per-item 相關度是唯一閘門**，不另設來源或類別配額。
 

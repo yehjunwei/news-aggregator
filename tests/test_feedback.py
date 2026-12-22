@@ -1,7 +1,12 @@
-from news_aggregator.db.models import Item, Source
+import asyncio
+from datetime import datetime
+
+import httpx
 import pytest
 
-from news_aggregator.feedback import _apply_update, _parse, feedback_examples, record_feedback
+from news_aggregator import feedback
+from news_aggregator.db.models import Item, Source
+from news_aggregator.feedback import _parse, feedback_examples, listen_feedback, record_feedback
 
 
 def test_parse_valid_and_invalid():
@@ -32,21 +37,73 @@ def _item(session, ext, title, fb=None):
     return it
 
 
-def test_apply_update_sets_feedback_and_collects_acks(session):
+class FakeTG:
+    chat_id = "1"
+
+    def __init__(self, updates=(), fail_ui=False):
+        self.batches, self.calls, self.fail_ui = [list(updates)], [], fail_ui
+
+    async def get_updates(self, offset=None, timeout=0):
+        if self.batches:
+            return self.batches.pop()
+        await asyncio.sleep(0.05)
+        return []
+
+    async def call(self, method, payload):
+        self.calls.append((method, payload))
+        if self.fail_ui:
+            raise httpx.ConnectError("x")
+
+
+def _click(uid, data):
+    return {"update_id": uid, "callback_query": {
+        "id": f"cb{uid}", "data": data, "message": {"message_id": 5, "chat": {"id": 1}}}}
+
+
+@pytest.fixture
+def files(tmp_path, monkeypatch):
+    monkeypatch.setattr(feedback, "_OFFSET_FILE", tmp_path / "offset")
+    monkeypatch.setattr(feedback, "_SURPRISE_FILE", tmp_path / "surprise")
+    return tmp_path
+
+
+def test_listen_records_marks_button_and_advances_offset(session, files):
     it = _item(session, "1", "Some story")
-    updates = [
-        {"update_id": 10, "callback_query": {"id": "cb1", "data": f"fb:{it.id}:up"}},
-        {"update_id": 11, "callback_query": {"id": "cb2", "data": "garbage"}},
-        {"update_id": 12, "callback_query": {"id": "cb3", "data": "fb:99999:down"}},  # 不存在的 item
-    ]
-    applied, max_id, acks = _apply_update(session, updates)
+    tg = FakeTG([_click(10, f"fb:{it.id}:up"), _click(11, "garbage"), _click(12, "fb:99999:down")])
+    assert asyncio.run(listen_feedback(session, tg, 0.1)) == 1
+    assert it.feedback == 1 and (files / "offset").read_text() == "13"
+    row = next(p for m, p in tg.calls if m == "editMessageReplyMarkup")["reply_markup"]["inline_keyboard"][0]
+    assert row[0]["text"].startswith("✅") and not row[1]["text"].startswith("✅")
+
+
+def test_expired_callback_keeps_feedback(session, files):
+    it = _item(session, "1", "Some story")
+    assert asyncio.run(listen_feedback(session, FakeTG([_click(1, f"fb:{it.id}:down")], fail_ui=True), 0.1)) == 1
+    session.expire_all()
+    assert it.feedback == -1
+
+
+def test_all_liked_sends_bonus_once(session, files):
+    when = datetime(2026, 12, 22, 2, 30, 1, 5)
+    a, b, spare = _item(session, "1", "A"), _item(session, "2", "B"), _item(session, "3", "Spare")
+    a.delivered = b.delivered = True
+    a.delivered_at = b.delivered_at = when
+    spare.enriched, spare.final_score = True, 9.0
     session.commit()
-    assert applied == 1
-    assert max_id == 12
-    assert it.feedback == 1
-    # 有效格式都要 ack（即使 item 不存在也回應，避免使用者以為沒收到）
-    assert ("cb1", 1) in acks and ("cb3", -1) in acks
-    assert all(a[0] != "cb2" for a in acks)  # 格式錯誤的不 ack
+    tg = FakeTG([_click(1, f"fb:{a.id}:up"), _click(2, f"fb:{b.id}:up"), _click(3, f"fb:{b.id}:up")])
+    asyncio.run(listen_feedback(session, tg, 0.1))
+    sent = [p["text"] for m, p in tg.calls if m == "sendMessage"]
+    assert len(sent) == 1 and "Spare" in sent[0] and spare.delivered
+
+
+def test_listen_raises_without_leaking_token(session, files):
+    class Down(FakeTG):
+        async def get_updates(self, offset=None, timeout=0):
+            raise httpx.ConnectError("https://api.telegram.org/botSECRET/getUpdates")
+
+    with pytest.raises(RuntimeError) as e:
+        asyncio.run(listen_feedback(session, Down(), 0.1))
+    assert "SECRET" not in str(e.value)
 
 
 def test_record_feedback_up_and_down(session):

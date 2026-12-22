@@ -23,7 +23,7 @@ from .delivery.telegram import TelegramClient
 from .enrich.classify import classify_items
 from .enrich.cluster import MAX_CANDIDATES, MAX_DELIVERED, group_same_event
 from .enrich.llm import build_provider, estimate_cost
-from .feedback import feedback_examples, poll_feedback
+from .feedback import feedback_examples
 from .preferences import Preferences, expand_sources, load_preferences, watchlist_block
 from .profiles import get_profile
 from .scoring.engine import ScoreInput, compute_score
@@ -673,7 +673,7 @@ async def run(
     init_db(engine)
     session_factory = make_session_factory(engine)
     registry = build_registry(settings.github_token)
-    summary = {"new_items": 0, "enriched": 0, "delivered": 0, "tokens": 0, "cost_usd": None, "feedback": 0}
+    summary = {"new_items": 0, "enriched": 0, "delivered": 0, "tokens": 0, "cost_usd": None}
 
     with session_factory() as session:
         seed_sources(session, build_source_entries(settings, prefs))
@@ -684,8 +684,6 @@ async def run(
         max_retries=settings.http_max_retries,
         rate_limit_per_host=settings.rate_limit_per_host,
     ) as http:
-        with session_factory() as session:
-            summary["feedback"] = await poll_feedback(session, settings, http)
         results = await fetch_all(http, registry, sources)
         summary["new_items"] = _persist_stage(session_factory, results, settings)
         if fetch_only:
