@@ -6,7 +6,7 @@
   python -m news_aggregator.cli fetch       # 只抓取 + 去重，不 enrich/推送
   python -m news_aggregator.cli init-db     # 僅建表
   python -m news_aggregator.cli feedback fb:<item_id>:up|down   # 記錄單筆 👍/👎 回饋
-  python -m news_aggregator.cli poll-feedback               # 聽按鈕點擊約 50 秒（crontab 每分鐘跑）
+  python -m news_aggregator.cli handle-callback               # 從 stdin 讀一則已驗證的 Telegram 更新
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def main() -> None:
         "command",
         nargs="?",
         default="run",
-        choices=["run", "dry-run", "fetch", "init-db", "feedback", "poll-feedback"],
+        choices=["run", "dry-run", "fetch", "init-db", "feedback", "handle-callback"],
     )
     parser.add_argument(
         "data",
@@ -69,7 +69,7 @@ def main() -> None:
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
 
-    _setup_logging(args.verbose)
+    _setup_logging(args.verbose and args.command != "handle-callback")
     settings = get_settings()
 
     if args.command == "init-db":
@@ -77,25 +77,27 @@ def main() -> None:
         print("DB 已初始化：", settings.resolved_database_url)
         return
 
-    if args.command == "poll-feedback":
-        # crontab 每分鐘叫一次，聽約 50 秒，按下去一兩秒內就有反應
+    if args.command == "handle-callback":
+        import json
+        import sys
+
         import httpx
 
         from .db.session import make_session_factory
         from .delivery.telegram import TelegramClient
-        from .feedback import listen_feedback
+        from .feedback import _handle_click
 
-        async def _listen() -> int:
+        async def _apply(cq: dict) -> None:
             async with httpx.AsyncClient(timeout=35) as client:
                 with make_session_factory(make_engine(settings.resolved_database_url))() as session:
                     tg = TelegramClient(settings.telegram_bot_token, settings.telegram_chat_id, client=client)
-                    return await listen_feedback(session, tg)
+                    await _handle_click(session, tg, cq)
 
         try:
-            if n := asyncio.run(_listen()):
-                print(f"回饋 {n} 筆")
-        except RuntimeError as exc:
-            raise SystemExit(f"❌ {exc}")
+            if cq := json.load(sys.stdin).get("callback_query"):
+                asyncio.run(_apply(cq))
+        except Exception as exc:
+            raise SystemExit(f"回饋處理失敗：{type(exc).__name__}") from None
         return
 
     if args.command == "feedback":

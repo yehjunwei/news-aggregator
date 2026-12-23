@@ -99,9 +99,9 @@ def _merge_credentials(settings: Settings) -> Settings:
     except (json.JSONDecodeError, OSError):
         return settings
     updates = {}
-    main_bot = (data.get("telegram_bot_tokens") or {}).get("main")
-    if not settings.telegram_bot_token and main_bot:
-        updates["telegram_bot_token"] = str(main_bot)
+    cio_bot = (data.get("telegram_bot_tokens") or {}).get("cio")  # 新聞與 👍👎 都走資訊 bot
+    if not settings.telegram_bot_token and cio_bot:
+        updates["telegram_bot_token"] = str(cio_bot)
     for field_name, cred_key in _CREDENTIAL_MAP.items():
         if not getattr(settings, field_name) and data.get(cred_key):
             updates[field_name] = str(data[cred_key])

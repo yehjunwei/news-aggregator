@@ -39,21 +39,6 @@ class TelegramClient:
         for message in messages:
             await self.send(message)
 
-    async def get_updates(self, offset: int | None = None, timeout: int = 0) -> list[dict]:
-        """拉取 callback_query 更新（按鈕點擊）。offset=上次最大 update_id+1，用來 ack。"""
-        url = f"https://api.telegram.org/bot{self.token}/getUpdates"
-        params: dict = {"timeout": timeout, "allowed_updates": ["callback_query"]}
-        if offset is not None:
-            params["offset"] = offset
-        client = self._client or httpx.AsyncClient(timeout=30)
-        try:
-            resp = await client.post(url, json=params)
-            resp.raise_for_status()
-            return resp.json().get("result", []) or []
-        finally:
-            if self._client is None:
-                await client.aclose()
-
     async def call(self, method: str, payload: dict) -> None:
         """打一支 Bot API；非 2xx 會 raise。"""
         client = self._client or httpx.AsyncClient(timeout=30)

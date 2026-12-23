@@ -4,13 +4,10 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
-import time
 from datetime import datetime, timezone
 
-import httpx
 from sqlalchemy import select
 
 from .config import DATA_DIR
@@ -20,20 +17,7 @@ from .delivery.telegram import TelegramClient
 
 logger = logging.getLogger(__name__)
 
-_OFFSET_FILE = DATA_DIR / "tg_offset.txt"
 _SURPRISE_FILE = DATA_DIR / "last_surprise.txt"  # 「整批全讚」慶祝只發一次
-
-
-def _read_offset() -> int | None:
-    try:
-        return int(_OFFSET_FILE.read_text().strip())
-    except (FileNotFoundError, ValueError):
-        return None
-
-
-def _write_offset(n: int) -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    _OFFSET_FILE.write_text(str(n))
 
 
 def _parse(data: str) -> tuple[int, int] | None:
@@ -140,27 +124,6 @@ async def _handle_click(session, tg: TelegramClient, cq: dict) -> bool:
         _SURPRISE_FILE.write_text(batch)  # 先寫旗標，送失敗也不重送
         await ui("sendMessage", {"chat_id": tg.chat_id, "text": _surprise_text(_claim_bonus(session))})
     return True
-
-
-async def listen_feedback(session, tg: TelegramClient, seconds: float = 50) -> int:
-    """長輪詢 getUpdates 約 seconds 秒，點擊即時處理。整段都連不上才 raise（交給 cron_run 通知）。"""
-    applied, ok, error = 0, False, ""
-    deadline = time.monotonic() + seconds
-    while (left := deadline - time.monotonic()) > 0:
-        try:
-            updates = await tg.get_updates(_read_offset(), timeout=min(25, max(1, int(left))))
-            ok = True
-        except httpx.HTTPError as exc:  # 不印 exc 本文：網址裡有 bot token
-            status = getattr(getattr(exc, "response", None), "status_code", "")
-            error = f"{type(exc).__name__} {status}".strip()
-            await asyncio.sleep(min(5, left))
-            continue
-        for u in updates:
-            applied += await _handle_click(session, tg, u.get("callback_query") or {})
-            _write_offset(u["update_id"] + 1)
-    if not ok:
-        raise RuntimeError(f"getUpdates 整段連不上：{error}")
-    return applied
 
 
 def feedback_examples(session, limit: int = 12) -> dict:

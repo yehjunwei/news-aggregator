@@ -260,8 +260,8 @@ final = w_interest × (relevance / 100) × (1 + velocity_boost) × recency_decay
 
 每則推送底下有 **👍 想看更多 / 👎 不感興趣** 兩顆按鈕（Telegram inline keyboard，私聊收 reaction 不可靠，故用 callback）。
 
-- 點按 → `cli poll-feedback`（系統 crontab 每分鐘跑、長輪詢約 50 秒）用 `getUpdates` 收到就寫進 `items.feedback`（+1/−1），把選中的按鈕打勾，一兩秒內有反應。先寫 DB 再更新 Telegram 介面，callback 過期也不會丟回饋。`callback_data` 直接帶 item id；offset 存 `data/tg_offset.txt`。整批（≥2 則）全讚會慶祝並加碼一則備取，去重旗標在 `data/last_surprise.txt`。
-- **同一個 bot token 只能有一個 `getUpdates`**：openclaw 的 `cio` Telegram 帳號必須維持 `enabled:false`，否則兩邊互搶會 409。2026-12-22 前由 openclaw plugin `news-fb` 處理，已停用。整段都連不上時 cron_run 會推 Telegram 通知。
+- 點按 → `telegram-bridge.service`（`~/Projects/agents/scripts/telegram-bridge/`）確認是 Tony 之後，把那筆更新從 stdin 交給 `cli handle-callback`：先寫 `items.feedback`（+1/−1），再回答按鈕並打勾。`callback_data` 直接帶 item id。整批（≥2 則）全讚會慶祝並加碼一則備取，去重旗標在 `data/last_surprise.txt`。
+- **同一個 bot token 只能有一個 `getUpdates`**，就是 telegram-bridge；offset 存在 `~/Projects/agents/shared/state/telegram_bridge.json`（第一次接手時沿用 `data/tg_offset.txt`），不要另開輪詢。
 - 手動補記：`cli feedback "fb:<id>:up"`。
 - enrich 時，`feedback.feedback_examples` 撈最近讚/倒讚的標題，當 **few-shot 範例**塞進排序 prompt，讓 LLM 自己歸納偏好。**不訓練模型、不用 embedding、不用權重表**——回饋愈多，命中率愈高。
 - 設計取捨：來源/類別只負責召回，**per-item 相關度是唯一閘門**，不另設來源或類別配額。
