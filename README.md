@@ -4,7 +4,7 @@
 
 - 執行環境：Python 3.12 + [uv](https://docs.astral.sh/uv/)
 - 排程：openclaw gateway cron，每天台北 **06:30（晨間·專業資訊）** 與 **20:00（晚間·輕鬆閱讀）** 各推 20 則（每主題保底 2 則）
-- 位置：`/home/tony/.openclaw/workspace-cio/scripts/news-aggregator/`
+- 位置：`/home/tony/Projects/news-aggregator/`
 
 ---
 
@@ -62,9 +62,9 @@ SQLite（預設 `data/news.db`），SQLAlchemy 2.0，Alembic 管理 migration。
 ## 安裝與使用
 
 ```bash
-cd /home/tony/.openclaw/workspace-cio/scripts/news-aggregator
+cd /home/tony/Projects/news-aggregator
 uv sync --extra dev
-cp .env.example .env          # 金鑰可留空，會自動從 openclaw credentials 補齊
+cp .env.example .env          # 金鑰可留空，會自動從共用 credentials 補齊
 ```
 
 **金鑰優先序**：環境變數 / `.env` ＞ `credentials/api_keys.json`（`CREDENTIALS_FILE`）。
@@ -74,7 +74,7 @@ cp .env.example .env          # 金鑰可留空，會自動從 openclaw credenti
 故後綴補 `/v1beta`（見 `enrich/llm.py` 的 `gemini_api_base()`）；openclaw gateway 走 `openai-completions`
 方言、後綴是 `/v1`——方言不同，所以只共用主機根位址。留空即直連 Google 官方端點。
 `responseSchema` 約束解碼經 proxy 實測正常。
-預設從 `/home/tony/.openclaw/credentials/api_keys.json` 補齊
+預設從 `/home/tony/Projects/credentials/api_keys.json` 補齊
 `GEMINI_API_KEY` / `OPENAI_API_KEY` / `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` / `GITHUB_TOKEN`。
 
 ```bash
@@ -101,11 +101,11 @@ uv run alembic revision --autogenerate -m "..."  # 改 models 後產生新版本
 ### LLM（分類 / 摘要 / 評分）
 | 參數 | 預設 | 說明 |
 |------|------|------|
-| `LLM_PROVIDER` | 取自全域設定的 `providers.primary` | `gemini`、`openai` 或 `anthropic`（後者只能在 `.env` 指定；**目前 `.env` 設為 `anthropic`**）。**留空即讀 `~/.openclaw/config/models.json` 的 `providers` 區塊**（單一來源）；填值則覆寫全域 |
+| `LLM_PROVIDER` | 取自全域設定的 `providers.primary` | `gemini`、`openai` 或 `anthropic`（後者只能在 `.env` 指定；**目前 `.env` 設為 `anthropic`**）。**留空即讀 `~/Projects/agents/config/models.json` 的 `providers` 區塊**（單一來源）；填值則覆寫全域 |
 | `LLM_FALLBACK_PROVIDER` | 取自全域設定的 `providers.fallback` | 主 provider 不可用時接手的那家；同樣留空讀全域 |
 | `LLM_ENABLED` | `true` | 設 `false` 完全跳過 LLM（仍會以原標題、相關度預設 50 推送） |
 | `GEMINI_API_KEY` | — | 留空則自動從 credentials 補 |
-| `GEMINI_MODEL` | 取自全域設定的 `gemini_quick` | **留空即讀 `~/.openclaw/config/models.json`**（單一來源；本專案是高頻批次摘要，故取 quick 那顆而非 deep，單價也一起帶進 `PRICING`，不必再手動同步價目）。此處填值則覆寫全域。⚠️ 讀不到全域檔會直接拋錯，不會靜默用舊 model。`gemini-2.0-flash` 已停用會 404 |
+| `GEMINI_MODEL` | 取自全域設定的 `gemini_quick` | **留空即讀 `~/Projects/agents/config/models.json`**（單一來源；本專案是高頻批次摘要，故取 quick 那顆而非 deep，單價也一起帶進 `PRICING`，不必再手動同步價目）。此處填值則覆寫全域。⚠️ 讀不到全域檔會直接拋錯，不會靜默用舊 model。`gemini-2.0-flash` 已停用會 404 |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | — / `gpt-5.4-mini` | 兩家都有 key 時自動組成 `FallbackProvider`（primary→fallback 依全域 `providers` 決定）。**切備援的條件**：`401 / 403 / 429 / 5xx / 連線失敗 / Gemini geo-400`；一般 `400` 視為 prompt 問題**不切**（切了只是雙倍付費）。每次呼叫都先試 primary，恢復即自動回歸。備援有用量時 digest footer 顯示 `主用＋備援 <model>`，費用兩邊各按各的單價加總 |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | — / 全域設定的 `anthropic_quick` | key 留空則自動從 credentials 的 `anthropic_api_key` 補；直連官方 API，不經 LiteLLM |
 | `LLM_SUMMARY_SENTENCES` | `3` | **摘要句數**（你要的「N 句」） |
@@ -147,7 +147,7 @@ uv run alembic revision --autogenerate -m "..."  # 改 models 後產生新版本
 |------|------|------|
 | `DATABASE_URL` | `sqlite:///data/news.db` | 可換 Postgres 等 |
 | `TIMEZONE` | `Asia/Taipei` | 顯示時區（儲存恆為 UTC） |
-| `CREDENTIALS_FILE` | openclaw 金鑰檔 | 補金鑰用 |
+| `CREDENTIALS_FILE` | `~/Projects/credentials/api_keys.json` | 補金鑰用 |
 
 > **調整興趣權重 / 類別**：在 `scoring/engine.py` 的 `CATEGORY_WEIGHTS`，
 > 與 `enrich/classify.py` 的 `CATEGORIES`、`_INTEREST` 描述（同步改才會一致）。

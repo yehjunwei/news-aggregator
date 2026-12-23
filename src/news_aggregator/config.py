@@ -1,4 +1,4 @@
-"""集中設定：Pydantic Settings 讀 .env / 環境變數，並可從 openclaw credentials 補齊金鑰。"""
+"""集中設定：Pydantic Settings 讀 .env / 環境變數，並可從共用 credentials 補齊金鑰。"""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BASE_DIR = Path(__file__).resolve().parent.parent.parent  # news-aggregator/
 DATA_DIR = BASE_DIR / "data"
 CONFIG_DIR = BASE_DIR / "config"
-# 全域 LLM model／單價單一來源（openclaw 層，跨專案共用）
-MODELS_FILE = Path("~/.openclaw/config/models.json").expanduser()
+# 全域 LLM model／單價單一來源（~/Projects/agents 層，跨專案共用）
+MODELS_FILE = Path("~/Projects/agents/config/models.json").expanduser()
 
 # credentials/api_keys.json -> Settings 欄位
 _CREDENTIAL_MAP = {
@@ -76,8 +76,8 @@ class Settings(BaseSettings):
     database_url: str = ""
     timezone: str = "Asia/Taipei"
 
-    # openclaw 金鑰檔（不存在時略過）
-    credentials_file: Path = Path("~/.openclaw/credentials/api_keys.json")
+    # 共用金鑰檔（不存在時略過）
+    credentials_file: Path = Path("~/Projects/credentials/api_keys.json")
     # 全域 model 單一來源；gemini_model / openai_model 留空時由它補，.env 指定則優先
     models_file: Path = MODELS_FILE
 
